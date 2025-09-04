@@ -1,0 +1,424 @@
+FAS RC (Harvard) — Project Starter Kit
+Author: Behrooz Razeghi (calmon_lab)
+Created: 21-06-2025
+Last updated: 04-09-2025
+============================================================
+
+Why this kit exists
+Consistent layout + tiny helpers so you can:
+- keep code & configs in $HOME/projects/<PROJ> (backed up, small)
+- keep big/fast I/O in /n/netscratch/calmon_lab/Everyone/$USER/<PROJ> (fast, purged ~90 days)
+- submit clean Slurm jobs with a shared preamble and per-project config
+- activate the correct conda/mamba env with one command
+
+Key Harvard specifics already folded in:
+- Slurm scheduler; common partitions: serial_requeue, shared/sapphire, gpu, gpu_h200, test/gpu_test.
+- Use /n/netscratch for high-throughput temp I/O (~90-day retention).
+- NEVER compute on login nodes; use sbatch or salloc.
+- Recommended: include your Slurm account `-A calmon_lab` (#SBATCH -A calmon_lab). (Command-line overrides #SBATCH if both are set.)
+
+Notation:
+- Replace USER with your username as needed (here: brazeghi).
+- Replace emails/paths where indicated.
+
+IMPORTANT SBATCH RULE:
+- Keep all #SBATCH lines together at the top of your submission script.
+- Do not place comments, variable assignments, or bash code before or in-between them.
+- Put your bash logic *after* the #SBATCH block.
+
+What you need
+----------------
+- RC account + OpenAuth token
+- Grants: cluster_users, <LAB_ACCOUNT>    (me: calmon_lab)
+- Login host: ssh <USER>@login.rc.fas.harvard.edu  (me: ssh brazeghi@login.rc.fas.harvard.edu)
+
+
+Repo layout & module entrypoints
+--------------------------------
+We keep external code under:  $PROJ_HOME/repos/<repo>
+Set this once in $PROJ_HOME/configs/project.env:
+  export REPO_DIR="$PROJ_HOME/repos/project2"
+  export PYTHONPATH="$REPO_DIR:${PYTHONPATH:-}"
+Optionally choose a default module to run:
+  export ENTRYPOINT_MODULE="analysis_model.transform_learning.train"
+
+Run with the default:
+  sbatch slurm/gpu_a100_train.sh
+
+Override just for this run:
+  sbatch --export=ALL,ENTRYPOINT_MODULE=synthesis_model.dictionary_learning.train slurm/gpu_a100_train.sh
+
+------------------------------------------------------------
+0) First login and basic checks
+------------------------------------------------------------
+- Basic login from your laptop/desktop:
+  ssh brazeghi@login.rc.fas.harvard.edu
+
+- or pin a specific datacenter:
+  ssh brazeghi@boslogin.rc.fas.harvard.edu
+  ssh brazeghi@holylogin.rc.fas.harvard.edu
+
+- Convenient alias on your laptop (~/.ssh/config):
+  Host fasrc
+    HostName login.rc.fas.harvard.edu
+    User brazeghi
+
+- Then simply:
+  ssh fasrc
+
+- Verify basic info and access:
+  hostname -f
+  id -Gn | tr ' ' '\n' | sort
+
+- List partitions you can see (helper command):
+  spart
+  sinfo -s
+
+- See where you are and space:
+  pwd
+  df -h .
+
+- Scheduler state (user-visible):
+  scontrol show nodes | head
+  squeue -u $USER
+
+------------------------------------------------------------
+1) Unpack this kit and enable the helper
+------------------------------------------------------------
+# (a) Copy to cluster (from your laptop)
+scp fasrc-project-starter-kit.zip brazeghi@login.rc.fas.harvard.edu:~
+
+# (b) On the cluster
+unzip ~/fasrc-project-starter-kit.zip -d ~
+# If you have a .tar.gz instead of .zip:
+# tar -xzf ~/fasrc-project-starter-kit.tar.gz -C ~
+echo 'source ~/fasrc-project-starter-kit/projenv.sh' >> ~/.bashrc
+source ~/.bashrc
+
+What you get:
+- projenv.sh    -> dynamic project switcher (useproj), env activator (sbenv),
+                   directory changer (cdproj), one-shot pipeline (workon),
+                   convenience submitters (sbcpu/sbgpu).
+- templates/    -> CPU/GPU/array/DDP/MPI Slurm templates (best-practice headers).
+- scripts/      -> bootstrap.sh for one-command new project setup (optional smoke job).
+- projects/*    -> two example skeleton projects: Project1 and Project2.
+- env/          -> example environment.yml (you can ignore its 'name'; helper enforces <proj>_env).
+
+------------------------------------------------------------
+2) Environments (mamba/conda) — <project>_env
+------------------------------------------------------------
+- One-time per shell:
+  module purge
+  module load Mambaforge/23.11.0-fasrc01
+- Initialize shell functions so "conda activate" works in non-interactive shells
+  source "$(conda info --base)/etc/profile.d/conda.sh"
+
+- Pin module globally (optional):
+  echo 'export CONDA_MODULE="Mambaforge/23.11.0-fasrc01"' >> ~/.bashrc
+  source ~/.bashrc
+
+
+# ---------- PATH A (preferred): Mamba is available ----------
+
+# Verify:
+    which mamba
+    mamba --version
+
+# Create envs per project (names are enforced by the helper as <proj>_env)
+mamba create -y -n project1_env python=3.10
+mamba create -y -n project2_env  python=3.10
+
+# Install packages into project1_env
+mamba activate project1_env
+python -m pip install -U pip wheel setuptools
+pip install numpy scipy pandas tqdm rich pyyaml
+# GPU wheels (adjust CUDA if needed)
+pip install --index-url https://download.pytorch.org/whl/cu121 torch torchvision torchaudio
+mkdir -p ~/fasrc-project-starter-kit/env
+pip freeze > ~/fasrc-project-starter-kit/env/requirements_project1.txt
+mamba deactivate
+
+# Install packages into project2_env
+mamba activate project2_env
+pip install numpy scipy pandas tqdm rich pyyaml
+pip install --index-url https://download.pytorch.org/whl/cu121 torch torchvision torchaudio
+pip freeze > ~/fasrc-project-starter-kit/env/requirements_project2.txt
+mamba deactivate
+
+
+# ---------- PATH B (fallback): Only Conda is available ----------
+
+# If 'mamba' is NOT available, use these instead of PATH A:
+
+# Create project envs
+# conda create -y -n project1_env python=3.10
+# conda create -y -n project2_env  python=3.10
+
+# Install packages into project1_env
+# conda activate project1_env
+# python -m pip install -U pip wheel setuptools
+# pip install numpy scipy pandas tqdm rich pyyaml
+# pip install --index-url https://download.pytorch.org/whl/cu121 torch torchvision torchaudio
+# mkdir -p ~/fasrc-project-starter-kit/env
+# pip freeze > ~/fasrc-project-starter-kit/env/requirements_project1.txt
+# conda deactivate
+
+# Install packages into project2_env
+# conda activate project2_env
+# pip install numpy scipy pandas tqdm rich pyyaml
+# pip install --index-url https://download.pytorch.org/whl/cu121 torch torchvision torchaudio
+# pip freeze > ~/fasrc-project-starter-kit/env/requirements_project2.txt
+# conda deactivate
+
+- Tip: You can auto-create envs via scripts/bootstrap.sh with BOOT_ENV=1.
+
+- Tip: you can pin the module version globally:
+  echo 'export CONDA_MODULE="Mambaforge/23.11.0-fasrc01"' >> ~/.bashrc ; source ~/.bashrc
+
+- Freeze env for reproducibility (example):
+    mamba activate project1_env || conda activate project1_env
+    mamba env export --no-builds > ~/project1_env.yml
+    mamba deactivate
+
+- Tip (quota-friendly caches) — put package cache on scratch:
+  echo 'export CONDA_ENVS_PATH="$HOME/.conda/envs"'                            >> ~/.bashrc
+  echo 'export CONDA_PKGS_DIRS="/n/netscratch/calmon_lab/Everyone/$USER/.conda/pkgs"' >> ~/.bashrc
+  # (Optional) HF cache on scratch:
+  echo 'export HF_HOME="/n/netscratch/calmon_lab/Everyone/$USER/huggingface_cache"'   >> ~/.bashrc
+  source ~/.bashrc
+
+------------------------------------------------------------
+3) Bring code onto FASRC (GitHub via SSH)
+------------------------------------------------------------
+- (A) Generate SSH key on FASRC (if you haven’t)
+  ssh-keygen -t ed25519 -C "brazeghi@seas.harvard.edu"
+  cat ~/.ssh/id_ed25519.pub
+  # Add the key at: GitHub → Settings → SSH and GPG keys → New SSH key
+  ssh -T git@github.com  # should greet you by username
+
+- (B) Clone your repo into the project
+  workon Project2
+  cd "$PROJ_HOME"
+  mkdir -p repos
+  git clone git@github.com:<username>/<project2>.git repos/project2
+
+- (C) Install your repo (either way is fine)
+
+
+- Editable dev install:
+  sbenv
+  pip install -e "$PROJ_HOME/repos/project2"  # for example
+  # Or rely on PYTHONPATH (already exported via configs/project.env)
+
+- Project-level config (what the Slurm scripts read)
+  $PROJ_HOME/configs/project.env
+  $PROJ_HOME/configs/job_preamble.sh
+
+------------------------------------------------------------
+4) SLURM Essential Commands
+------------------------------------------------------------
+Submit:
+    sbatch slurm/<script>.sh
+
+Status:
+    squeue -u $USER
+
+Accounting (recent history + resources):
+    sacct -j <JOBID>
+    sacct -u $USER --format=JobID,JobName,State,Elapsed,ReqMem,MaxRSS,AllocCPUS,TotalCPU -X
+
+Efficiency summary for a finished job:
+    seff <JOBID>
+    sstat -j <JOBID>.batch --format=AveRSS,MaxRSS,AveCPU
+
+Priority & fairshare:
+    sprio -u $USER
+    sprio -j <JOBID>
+    sshare -U
+
+Cancel:
+    scancel <JOBID>
+
+Partition/node status:
+    showq -o -p shared
+    sinfo -s
+
+------------------------------------------------------------
+5) Daily workflow (two-liner or one-liner)
+------------------------------------------------------------
+- Two-liner (explicit):
+- 1) Select the project for this shell (creates folders if missing)
+  useproj Project1      # sets PROJ_HOME etc. and chooses env 'project1_env'
+- 2) Load modules and activate the project's conda env
+  sbenv                    # loads mambaforge + activates 'project1_env'
+
+- Jump into the project directory:
+  cdproj                   # cd to $PROJ_HOME
+
+- One-liner:
+  workon Project1       # == useproj Project1 && sbenv && cdproj
+
+- Now submit jobs from the project home:
+- Submit examples:
+  sbatch slurm/cpu_minimal.sh
+  sbatch slurm/gpu_a100_train.sh
+  sbatch slurm/gpu_h200_train.sh
+  sbatch slurm/array_sweep.sh
+  sbatch slurm/gpu_ddp_2x.sh
+
+- Monitor/inspect:
+
+squeue -u $USER
+squeue -u $USER -l          # long format
+
+sacct -j <JOBID>
+sacct  -u $USER --format=JobID,JobName,State,Elapsed,ReqMem,MaxRSS,AllocCPUS,TotalCPU -X
+
+tail -f logs/<jobname>_<jobid>.out
+
+- Override the module entrypoint for one run:
+  sbatch --export=ALL,ENTRYPOINT_MODULE=analysis_model.transform_learning.train slurm/gpu_a100_train.sh
+
+- Pass extra flags to your Python script:
+  sbatch slurm/gpu_a100_train.sh -- --epochs 3 --batch-size 128
+  #         (everything after -- goes to python/torchrun)
+
+- Outputs land in:
+  Logs: $PROJ_HOME/logs/*.out
+  Runs: $RUN_ROOT/<JOBID>
+  Outs: $OUT_ROOT/<JOBID>
+
+------------------------------------------------------------
+6) Interactive sessions (short tests only)
+------------------------------------------------------------
+- CPU:
+  salloc -p test -t 0-00:20 --mem 2G -c 2
+  workon Project1      # or: useproj Project1 && sbenv  
+  python -c 'import platform; print("hello from", platform.node())'
+  exit        # leave compute node
+
+- GPU:
+  salloc -p gpu_test -t 0-00:20 --mem 8G -c 4 --gres=gpu:1
+  nvidia-smi
+  workon Project1      # or: useproj Project1 && sbenv
+  python - <<'PY'
+  import torch; print("CUDA:", torch.cuda.is_available())
+  if torch.cuda.is_available(): print(torch.cuda.get_device_name(0))
+  PY
+  exit
+
+------------------------------------------------------------
+7) Storage conventions
+------------------------------------------------------------
+- Project home (small, backed up):     $HOME/projects/<PROJ>/{src,configs,slurm,logs,env,repos}
+- Scratch I/O (large, fast, purged ~90d):  /n/netscratch/calmon_lab/$USER/<PROJ>/{datasets,outputs,runs,checkpoints,tmp}
+
+- useproj <Name> exports:
+  PROJ_HOME, PROJ_SCRATCH,
+  DATA_ROOT, RUN_ROOT, OUT_ROOT, CKPT_ROOT, LOG_ROOT
+
+- Optional shared datasets path (for my group):
+  LAB_DATASETS=/n/netscratch/calmon_lab/Lab/datasets
+
+Keep < ~1000 files per directory for snappier metadata performance.
+
+------------------------------------------------------------
+8) Picking Partitions (rules of thumb)
+------------------------------------------------------------
+- CPU (short, requeue‑tolerant):            serial_requeue    (fast starts; checkpoint your code)
+- CPU/MPI (stable up to 3 days):            shared or sapphire
+- Long CPU (up to 14 days):                 intermediate / bigmem_intermediate
+- Very large RAM:                           bigmem*
+- GPU general (A100):                       gpu
+- GPU H200:                                 gpu_h200
+- Quick tests only (no production):         test, gpu_test
+
+Always include account (either in #SBATCH or via command-line option):
+  #SBATCH -A calmon_lab
+  # Or: sbatch -A "$LAB_ACCOUNT" ... (command-line overrides script)
+
+Always request realistic:
+    -c <cores>, --mem (or --mem-per-cpu), -t D-HH:MM
+
+(Verify partitions with `sinfo -s`; names may differ by lab or epoch cycle.)
+
+------------------------------------------------------------
+9) Email notices (use sparingly)
+------------------------------------------------------------
+# In your #SBATCH block if needed
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=<YOUR_EMAIL>@seas.harvard.edu
+
+Avoid --mail-type=ALL and ARRAY_TASKS for large submissions to prevent inbox floods..
+
+------------------------------------------------------------
+10) Dependencies & arrays
+------------------------------------------------------------
+Chain jobs:
+jid1=$(sbatch stage_data.sbatch | awk '{print $4}')
+sbatch --dependency=afterok:${jid1} train_gpu.sbatch
+
+Arrays (see templates/slurm/array_sweep.sh) let you sweep configs with one submit.
+
+------------------------------------------------------------
+11) Right‑sizing & fairshare
+------------------------------------------------------------
+- If TIME LIMIT reached → increase -t realistically.
+- If killed for memory → raise --mem (or --mem-per-cpu for MPI); inspect MaxRSS in sacct.
+- Over‑requesting time/mem hurts queueing and fairshare; request what you need.
+- serial_requeue may stop/restart jobs → enable checkpoint/resume.
+
+------------------------------------------------------------
+12) Troubleshooting quick table
+------------------------------------------------------------
+Symptom: JOB <id> CANCELLED DUE TO TIME LIMIT
+Cause:   Requested -t too short.
+Fix:     Increase -t (e.g., -t 0-04:00).
+
+Symptom: Job exceeded <mem> memory limit, killed
+Cause:   Your job used more RAM than requested.
+Fix:     Increase --mem (or --mem-per-cpu for MPI). Check seff/sacct MaxRSS.
+
+Symptom: SLURM_receive_msg timeout
+Cause:   Controller busy.
+Fix:     Check scheduler status: scontrol ping; view node issues: sinfo -R; wait/retry; avoid excessive queries.
+
+Symptom: NODE_FAILURE (auto requeued)
+Cause:   Node became unavailable.
+Fix:     Ensure your job handles requeue (checkpoint/append-safe outputs).
+
+
+• Long PENDING                 → reduce resources/time; try other partition; check sprio/sshare
+• CUDA not available           → wrong partition or env wheels; see GPU templates
+• Login node process killed    → you computed on login; use sbatch/salloc
+• SBATCH ignored               → you put code/comments above #SBATCH; fix that
+
+------------------------------------------------------------
+13) Syncing this kit (local <--> server) (change paths for your usage)
+------------------------------------------------------------
+- Dry run (see changes):
+  rsync -avzn --delete \
+    ~/Desktop/FASRC/my_docs/fasrc-project-starter-kit/ \
+    brazeghi@login.rc.fas.harvard.edu:~/fasrc-project-starter-kit/
+
+- Do it:
+  rsync -avz --delete \
+    ~/Desktop/FASRC/my_docs/fasrc-project-starter-kit/ \
+    brazeghi@login.rc.fas.harvard.edu:~/fasrc-project-starter-kit/
+
+- To refresh Slurm templates into a project:
+  useproj Project2
+  rsync -av --delete ~/fasrc-project-starter-kit/templates/slurm/ "$PROJ_HOME/slurm/"
+  cp -n ~/fasrc-project-starter-kit/templates/configs/job_preamble.sh "$PROJ_HOME/configs/"
+  cp -n ~/fasrc-project-starter-kit/templates/configs/project.env     "$PROJ_HOME/configs/"
+
+------------------------------------------------------------
+14) TL;DR (first GPU run)
+------------------------------------------------------------
+workon Project1      # ==  useproj Project1 && sbenv   then   cd $PROJ_HOME
+sbatch slurm/gpu_a100_train.sh
+
+Outputs:  $OUT_ROOT/<JOBID>, runs: $RUN_ROOT/<JOBID>, logs: $LOG_ROOT/*.out
+
+===============================================================================
+End of file.

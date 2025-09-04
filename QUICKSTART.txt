@@ -1,0 +1,13 @@
+QUICK START
+================
+1) Install helper
+   unzip ~/fasrc-project-starter-kit.zip -d ~
+   echo 'source ~/fasrc-project-starter-kit/projenv.sh' >> ~/.bashrc
+   source ~/.bashrc
+
+2) Choose project and jump in (env + cd auto):
+   workon Project1     # == useproj Project1 && sbenv && cdproj
+
+3) Submit & monitor
+   sbatch slurm/gpu_a100_train.sh
+   squeue -u $USER
